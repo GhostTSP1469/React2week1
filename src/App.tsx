@@ -19,7 +19,7 @@ import { Formik, Form, Field } from "formik";
 type CardItem = {
   id: number;
   name: string;
-  status: "active" | "inactive";
+  status: "active" | "inactivee";
   method: string;
   amount: string;
   image: string;
