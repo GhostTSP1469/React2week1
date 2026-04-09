@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { useState } from "react";
+import { create } from "zustand";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -16,16 +17,30 @@ import {
 } from "@/components/ui/dialog";
 import { Formik, Form, Field } from "formik";
 
+
+
 type CardItem = {
   id: number;
   name: string;
-  status: "active" | "inactivee";
+  status: "active" | "inactive";
   method: string;
   amount: string;
   image: string;
 };
 
-type ContextType = {
+
+const STORAGE_KEY = "cards";
+
+const loadData = (): CardItem[] => {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return saved ? JSON.parse(saved) : [];
+  } catch {
+    return [];
+  }
+};
+
+type Store = {
   data: CardItem[];
   add: (item: CardItem) => void;
   update: (item: CardItem) => void;
@@ -33,130 +48,42 @@ type ContextType = {
   toggleStatus: (id: number) => void;
 };
 
-const AppContext = createContext<ContextType | null>(null);
+export const useStore = create<Store>((set, get) => ({
+  data: loadData(),
 
-const useApp = () => {
-  const ctx = useContext(AppContext);
-  if (!ctx) throw new Error("Context error");
-  return ctx;
-};
-
-const STORAGE_KEY = "cards";
-
-const DEFAULT_ITEMS: CardItem[] = [
-  {
-    id: 1,
-    name: "Alice Johnson",
-    status: "active",
-    method: "Credit Card",
-    amount: "$500",
-    image: "https://api.dicebear.com/7.x/avataaars/svg?seed=Alice",
+  add: (item) => {
+    const updated = [...get().data, item];
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    set({ data: updated });
   },
-  {
-    id: 2,
-    name: "Bob Smith",
-    status: "active",
-    method: "Debit Card",
-    amount: "$750",
-    image: "https://api.dicebear.com/7.x/avataaars/svg?seed=Bob",
+
+  update: (item) => {
+    const updated = get().data.map((i) => (i.id === item.id ? item : i));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    set({ data: updated });
   },
-  {
-    id: 3,
-    name: "Carol White",
-    status: "inactive",
-    method: "PayPal",
-    amount: "$300",
-    image: "https://api.dicebear.com/7.x/avataaars/svg?seed=Carol",
+
+  remove: (id) => {
+    const updated = get().data.filter((i) => i.id !== id);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    set({ data: updated });
   },
-  {
-    id: 4,
-    name: "David Brown",
-    status: "active",
-    method: "Bank Transfer",
-    amount: "$1200",
-    image: "https://api.dicebear.com/7.x/avataaars/svg?seed=David",
-  },
-  {
-    id: 5,
-    name: "Eve Davis",
-    status: "active",
-    method: "Cryptocurrency",
-    amount: "$2000",
-    image: "https://api.dicebear.com/7.x/avataaars/svg?seed=Eve",
-  },
-];
 
-function AppProvider({ children }: { children: React.ReactNode }) {
-  const [data, setData] = useState<CardItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (!saved) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_ITEMS));
-        return DEFAULT_ITEMS;
-      }
-
-      const parsed = JSON.parse(saved) as any[];
-      if (parsed && parsed.length > 0) {
-        const normalized: CardItem[] = parsed.map((item) => ({
-          id: item.id,
-          name: item.name || item.title || "",
-          status: item.status || "active",
-          method: item.method || "",
-          amount: item.amount || "",
-          image: item.image || "",
-        }));
-        return normalized;
-      }
-
-     
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_ITEMS));
-      return DEFAULT_ITEMS;
-    } catch (e) {
-      console.error("localStorage parse error", e);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_ITEMS));
-      return DEFAULT_ITEMS;
-    }
-  });
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  }, [data]);
-
-  const add = (item: CardItem) => setData((prev) => [...prev, item]);
-
-  const update = (item: CardItem) =>
-    setData((prev) => prev.map((i) => (i.id === item.id ? item : i)));
-
-  const remove = (id: number) =>
-    setData((prev) => prev.filter((i) => i.id !== id));
-
-  const toggleStatus = (id: number) => {
-    setData((prev) =>
-      prev.map((i) =>
-        i.id === id
-          ? { ...i, status: i.status === "active" ? "inactive" : "active" }
-          : i
-      )
+  toggleStatus: (id) => {
+    const updated = get().data.map((i) =>
+      i.id === id
+        ? { ...i, status: i.status === "active" ? "inactive" : "active" }
+        : i
     );
-  };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    set({ data: updated });
+  },
+}));
 
-  return (
-    <AppContext.Provider value={{ data, add, update, remove, toggleStatus }}>
-      {children}
-    </AppContext.Provider>
-  );
-}
+
 
 export default function App() {
-  return (
-    <AppProvider>
-      <Main />
-    </AppProvider>
-  );
-}
-
-function Main() {
-  const { data, remove, toggleStatus } = useApp();
+  const { data, remove, toggleStatus } = useStore();
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<CardItem | null>(null);
   const [infoItem, setInfoItem] = useState<CardItem | null>(null);
@@ -180,10 +107,7 @@ function Main() {
             <TableRow key={item.id}>
               <TableCell>
                 {item.image && (
-                  <img
-                    src={item.image}
-                    className="w-10 h-10 rounded-full object-cover"
-                  />
+                  <img src={item.image} className="w-10 h-10 rounded-full" />
                 )}
               </TableCell>
 
@@ -227,18 +151,15 @@ function Main() {
   );
 }
 
+
+
 function FormModal({
   open,
   setOpen,
   editItem,
   setEditItem,
-}: {
-  open: boolean;
-  setOpen: (v: boolean) => void;
-  editItem: CardItem | null;
-  setEditItem: (v: CardItem | null) => void;
-}) {
-  const { add, update } = useApp();
+}: any) {
+  const { add, update } = useStore();
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -305,13 +226,9 @@ function FormModal({
   );
 }
 
-function InfoModal({
-  item,
-  setItem,
-}: {
-  item: CardItem | null;
-  setItem: (v: CardItem | null) => void;
-}) {
+
+
+function InfoModal({ item, setItem }: any) {
   return (
     <Dialog open={!!item} onOpenChange={() => setItem(null)}>
       <DialogContent>
@@ -322,10 +239,7 @@ function InfoModal({
         {item && (
           <div className="space-y-3">
             {item.image && (
-              <img
-                src={item.image}
-                className="w-full h-48 object-cover rounded-lg"
-              />
+              <img src={item.image} className="w-full h-48 object-cover" />
             )}
 
             <p><b>Name:</b> {item.name}</p>
