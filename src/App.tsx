@@ -1,6 +1,22 @@
-import { useState } from "react";
-import { create } from "zustand";
-import { Button } from "@/components/ui/button";
+import { useFormik } from "formik"
+import { useEffect, useState } from "react"
+import type { ChangeEvent } from "react"
+import { useDispatch, useSelector } from "react-redux"
+import * as Yup from "yup"
+import { Alert } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
 import {
   Table,
   TableBody,
@@ -8,247 +24,465 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@/components/ui/table"
+import type { AppDispatch, RootState } from "./store/appStore"
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Formik, Form, Field } from "formik";
+  IMAGE_BASE_URL,
+  addTodo,
+  addTodoImages,
+  clearSelectedTodo,
+  deleteTodo,
+  deleteTodoImage,
+  fetchTodoById,
+  fetchTodos,
+  updateTodo,
+} from "./store/todoSlice"
+import type { Todo, TodoImage } from "./store/todoSlice"
 
+type FormValues = {
+  name: string
+  description: string
+  isCompleted: boolean
+}
 
+const emptyValues: FormValues = {
+  name: "",
+  description: "",
+  isCompleted: false,
+}
 
-type CardItem = {
-  id: number;
-  name: string;
-  status: "active" | "inactive";
-  method: string;
-  amount: string;
-  image: string;
-};
+const validationSchema = Yup.object({
+  name: Yup.string().trim().required("Имя обязательно"),
+  description: Yup.string().trim().required("Описание обязательно"),
+  isCompleted: Yup.boolean().required(),
+})
 
-
-const STORAGE_KEY = "cards";
-
-const loadData = (): CardItem[] => {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return saved ? JSON.parse(saved) : [];
-  } catch {
-    return [];
+const getImageUrl = (image: TodoImage) => {
+  if (image.imageName.startsWith("http")) {
+    return image.imageName
   }
-};
 
-type Store = {
-  data: CardItem[];
-  add: (item: CardItem) => void;
-  update: (item: CardItem) => void;
-  remove: (id: number) => void;
-  toggleStatus: (id: number) => void;
-};
-
-export const useStore = create<Store>((set, get) => ({
-  data: loadData(),
-
-  add: (item) => {
-    const updated = [...get().data, item];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    set({ data: updated });
-  },
-
-  update: (item) => {
-    const updated = get().data.map((i) => (i.id === item.id ? item : i));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    set({ data: updated });
-  },
-
-  remove: (id) => {
-    const updated = get().data.filter((i) => i.id !== id);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    set({ data: updated });
-  },
-
-  toggleStatus: (id) => {
-    const updated = get().data.map((i) =>
-      i.id === id
-        ? { ...i, status: i.status === "active" ? "inactive" : "active" }
-        : i
-    );
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    set({ data: updated });
-  },
-}));
-
-
+  return `${IMAGE_BASE_URL}/${image.imageName}`
+}
 
 export default function App() {
-  const { data, remove, toggleStatus } = useStore();
-  const [open, setOpen] = useState(false);
-  const [editItem, setEditItem] = useState<CardItem | null>(null);
-  const [infoItem, setInfoItem] = useState<CardItem | null>(null);
+  const dispatch = useDispatch<AppDispatch>()
+  const { data, error, loading, selectedTodo, submitting } = useSelector(
+    (state: RootState) => state.todo
+  )
+
+  const [files, setFiles] = useState<File[]>([])
+  const [editId, setEditId] = useState<number | null>(null)
+  const [openDialog, setOpenDialog] = useState(false)
+  const [infoOpen, setInfoOpen] = useState(false)
+  const [fileError, setFileError] = useState<string | null>(null)
+
+  const editItem = editId === null ? undefined : data.find((item) => item.id === editId)
+
+  const formik = useFormik<FormValues>({
+    initialValues: editItem
+      ? {
+          name: editItem.name,
+          description: editItem.description,
+          isCompleted: Boolean(editItem.isCompleted),
+        }
+      : emptyValues,
+    validationSchema,
+    enableReinitialize: true,
+    onSubmit: async (values, helpers) => {
+      setFileError(null)
+
+      if (editId === null && files.length === 0) {
+        setFileError("Выберите хотя бы одно фото")
+        helpers.setSubmitting(false)
+        return
+      }
+
+      const name = values.name.trim()
+      const description = values.description.trim()
+
+      try {
+        if (editId !== null) {
+          await dispatch(
+            updateTodo({
+              id: editId,
+              name,
+              description,
+              isCompleted: values.isCompleted,
+            })
+          ).unwrap()
+
+          if (files.length > 0) {
+            await dispatch(addTodoImages({ id: editId, files })).unwrap()
+          }
+        } else {
+          const formData = new FormData()
+          formData.append("Name", name)
+          formData.append("Description", description)
+          files.forEach((file) => formData.append("Images", file))
+
+          await dispatch(addTodo(formData)).unwrap()
+        }
+
+        helpers.resetForm({ values: emptyValues })
+        setFiles([])
+        setEditId(null)
+        setOpenDialog(false)
+      } catch {
+        helpers.setSubmitting(false)
+      }
+    },
+  })
+
+  const resetForm = () => {
+    formik.resetForm({ values: emptyValues })
+    setEditId(null)
+    setFiles([])
+    setFileError(null)
+  }
+
+  const handleFilesChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const selectedFiles = Array.from(event.currentTarget.files ?? [])
+    setFiles(selectedFiles)
+
+    if (selectedFiles.length > 0) {
+      setFileError(null)
+    }
+  }
+
+  const handleFormOpenChange = (open: boolean) => {
+    setOpenDialog(open)
+
+    if (!open) {
+      resetForm()
+    }
+  }
+
+  const startCreate = () => {
+    resetForm()
+    setOpenDialog(true)
+  }
+
+  const startEdit = (todo: Todo) => {
+    setEditId(todo.id)
+    setFiles([])
+    setFileError(null)
+    formik.resetForm({
+      values: {
+        name: todo.name,
+        description: todo.description,
+        isCompleted: Boolean(todo.isCompleted),
+      },
+    })
+    setOpenDialog(true)
+  }
+
+  const openInfo = async (id: number) => {
+    dispatch(clearSelectedTodo())
+    setInfoOpen(true)
+    await dispatch(fetchTodoById(id))
+  }
+
+  const handleInfoOpenChange = (open: boolean) => {
+    setInfoOpen(open)
+
+    if (!open) {
+      dispatch(clearSelectedTodo())
+    }
+  }
+
+  const handleDeleteTodo = async (id: number) => {
+    const shouldDelete = window.confirm("Удалить задачу?")
+
+    if (!shouldDelete) {
+      return
+    }
+
+    try {
+      await dispatch(deleteTodo(id)).unwrap()
+    } catch {
+      return
+    }
+  }
+
+  const handleDeleteImage = async (imageId: number) => {
+    try {
+      await dispatch(deleteTodoImage(imageId)).unwrap()
+    } catch {
+      return
+    }
+  }
+
+  useEffect(() => {
+    dispatch(fetchTodos())
+  }, [dispatch])
 
   return (
-    <div className="p-6 space-y-4">
-      <Button onClick={() => setOpen(true)}>Add</Button>
+    <div className="min-h-screen bg-zinc-50 p-4 text-zinc-950 sm:p-8">
+      <div className="mx-auto max-w-6xl space-y-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        
 
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Avatar</TableHead>
-            <TableHead>Name</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Actions</TableHead>
-          </TableRow>
-        </TableHeader>
+          <Dialog open={openDialog} onOpenChange={handleFormOpenChange}>
+            <DialogTrigger asChild>
+              <Button onClick={startCreate}>Add</Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-lg">
+              <DialogHeader>
+                <DialogTitle>
+                  {editId === null ? "Добавить задачу" : "Редактировать задачу"}
+                </DialogTitle>
+              </DialogHeader>
 
-        <TableBody>
-          {data.map((item) => (
-            <TableRow key={item.id}>
-              <TableCell>
-                {item.image && (
-                  <img src={item.image} className="w-10 h-10 rounded-full" />
+              <form onSubmit={formik.handleSubmit} className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="name">
+                    Имя
+                  </Label>
+                  <Input
+                    id="name"
+                    name="name"
+                    onBlur={formik.handleBlur}
+                    onChange={formik.handleChange}
+                    placeholder="Название задачи"
+                    value={formik.values.name}
+                  />
+                  {formik.touched.name && formik.errors.name && (
+                    <p className="text-sm text-destructive">{formik.errors.name}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="description">
+                    Описание
+                  </Label>
+                  <Textarea
+                    id="description"
+                    name="description"
+                    onBlur={formik.handleBlur}
+                    onChange={formik.handleChange}
+                    placeholder="Описание задачи"
+                    value={formik.values.description}
+                  />
+                  {formik.touched.description && formik.errors.description && (
+                    <p className="text-sm text-destructive">
+                      {formik.errors.description}
+                    </p>
+                  )}
+                </div>
+
+                {editId !== null && (
+                  <Label className="w-fit">
+                    <Checkbox
+                      checked={formik.values.isCompleted}
+                      id="isCompleted"
+                      name="isCompleted"
+                      onCheckedChange={(checked) =>
+                        formik.setFieldValue("isCompleted", checked === true)
+                      }
+                    />
+                    Выполнено
+                  </Label>
                 )}
-              </TableCell>
 
-              <TableCell>{item.name}</TableCell>
+                {editId !== null && (
+                  <div className="space-y-2">
+                    <p className="text-sm font-medium">Текущие фото</p>
+                    {editItem?.images?.length ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        {editItem.images.map((image) => (
+                          <div
+                            className="relative overflow-hidden rounded-lg border bg-muted"
+                            key={image.id}
+                          >
+                            <img
+                              alt={editItem.name}
+                              className="h-28 w-full object-cover"
+                              src={getImageUrl(image)}
+                            />
+                            <Button
+                              className="absolute right-1 top-1 h-6 px-2"
+                              disabled={submitting}
+                              onClick={() => handleDeleteImage(image.id)}
+                              size="sm"
+                              type="button"
+                              variant="destructive"
+                            >
+                              Delete
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">Фото пока нет</p>
+                    )}
+                  </div>
+                )}
 
-              <TableCell>
+                <div className="space-y-1.5">
+                  <Label htmlFor="images">
+                    {editId === null ? "Фото" : "Добавить фото"}
+                  </Label>
+                  <Input
+                    accept="image/*"
+                    id="images"
+                    multiple
+                    onChange={handleFilesChange}
+                    type="file"
+                  />
+                  {files.length > 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      Выбрано: {files.map((file) => file.name).join(", ")}
+                    </p>
+                  )}
+                  {fileError && <p className="text-sm text-destructive">{fileError}</p>}
+                </div>
+
                 <Button
-                  variant={item.status === "active" ? "default" : "outline"}
-                  onClick={() => toggleStatus(item.id)}
+                  className="w-full"
+                  disabled={formik.isSubmitting || submitting}
+                  type="submit"
                 >
-                  {item.status}
+                  {editId === null ? "Add" : "Save"}
                 </Button>
-              </TableCell>
+              </form>
+            </DialogContent>
+          </Dialog>
+        </div>
 
-              <TableCell className="space-x-2">
-                <Button onClick={() => setInfoItem(item)}>Info</Button>
-                <Button
-                  onClick={() => {
-                    setEditItem(item);
-                    setOpen(true);
-                  }}
-                >
-                  Edit
-                </Button>
-                <Button onClick={() => remove(item.id)}>Delete</Button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+        {error && <Alert variant="destructive">{error}</Alert>}
 
-      <FormModal
-        open={open}
-        setOpen={setOpen}
-        editItem={editItem}
-        setEditItem={setEditItem}
-      />
+        <div className="overflow-hidden rounded-lg border bg-background">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Name</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Photo</TableHead>
+                <TableHead>Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {loading && data.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={5}>Загрузка...</TableCell>
+                </TableRow>
+              )}
 
-      <InfoModal item={infoItem} setItem={setInfoItem} />
-    </div>
-  );
-}
+              {!loading && data.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={5}>Задач пока нет</TableCell>
+                </TableRow>
+              )}
 
+              {data.map((item) => (
+                <TableRow key={item.id}>
+                  <TableCell className="font-medium">{item.name}</TableCell>
+                  <TableCell className="max-w-[280px] whitespace-normal">
+                    {item.description}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={item.isCompleted ? "default" : "secondary"}>
+                      {item.isCompleted ? "Done" : "In progress"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex min-w-32 flex-wrap gap-2">
+                      {item.images?.length ? (
+                        item.images.map((image) => (
+                          <img
+                            alt={item.name}
+                            className="size-12 rounded-lg object-cover"
+                            key={image.id}
+                            src={getImageUrl(image)}
+                          />
+                        ))
+                      ) : (
+                        <span className="text-sm text-muted-foreground">Нет фото</span>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        onClick={() => openInfo(item.id)}
+                        size="sm"
+                        type="button"
+                        variant="secondary"
+                      >
+                        Info
+                      </Button>
+                      <Button
+                        onClick={() => startEdit(item)}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        disabled={submitting}
+                        onClick={() => handleDeleteTodo(item.id)}
+                        size="sm"
+                        type="button"
+                        variant="destructive"
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
 
+        <Dialog open={infoOpen} onOpenChange={handleInfoOpenChange}>
+          <DialogContent className="sm:max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Информация о задаче</DialogTitle>
+            </DialogHeader>
 
-function FormModal({
-  open,
-  setOpen,
-  editItem,
-  setEditItem,
-}: any) {
-  const { add, update } = useStore();
+            {selectedTodo ? (
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <h2 className="text-lg font-semibold">{selectedTodo.name}</h2>
+                  <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+                    {selectedTodo.description}
+                  </p>
+                  <div className="flex items-center gap-2 text-sm">
+                    <span>Status:</span>
+                    <Badge variant={selectedTodo.isCompleted ? "default" : "secondary"}>
+                      {selectedTodo.isCompleted ? "Done" : "In progress"}
+                    </Badge>
+                  </div>
+                </div>
 
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{editItem ? "Edit" : "Add"}</DialogTitle>
-        </DialogHeader>
-
-        <Formik
-          initialValues={{
-            name: editItem?.name || "",
-            status: editItem?.status || "active",
-            method: editItem?.method || "",
-            amount: editItem?.amount || "",
-            image: editItem?.image || "",
-          }}
-          enableReinitialize
-          onSubmit={(values) => {
-            const item: CardItem = {
-              id: editItem ? editItem.id : Date.now(),
-              ...values,
-            };
-
-            editItem ? update(item) : add(item);
-
-            setOpen(false);
-            setEditItem(null);
-          }}
-        >
-          {({ setFieldValue }) => (
-            <Form className="space-y-3">
-              <Field name="name" placeholder="Name" className="border p-2 w-full" />
-
-              <Field as="select" name="status" className="border p-2 w-full">
-                <option value="active">active</option>
-                <option value="inactive">inactive</option>
-              </Field>
-
-              <Field name="method" placeholder="Method" className="border p-2 w-full" />
-              <Field name="amount" placeholder="Amount" className="border p-2 w-full" />
-
-              <input
-                type="file"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-
-                  const reader = new FileReader();
-                  reader.onloadend = () => {
-                    setFieldValue("image", reader.result);
-                  };
-                  reader.readAsDataURL(file);
-                }}
-              />
-
-              <Button type="submit" className="w-full">
-                Save
-              </Button>
-            </Form>
-          )}
-        </Formik>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-
-
-function InfoModal({ item, setItem }: any) {
-  return (
-    <Dialog open={!!item} onOpenChange={() => setItem(null)}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Info</DialogTitle>
-        </DialogHeader>
-
-        {item && (
-          <div className="space-y-3">
-            {item.image && (
-              <img src={item.image} className="w-full h-48 object-cover" />
+                <div className="space-y-2">
+                  <p className="text-sm font-medium">Фото</p>
+                  {selectedTodo.images?.length ? (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {selectedTodo.images.map((image) => (
+                        <img
+                          alt={selectedTodo.name}
+                          className="h-52 w-full rounded-lg object-cover"
+                          key={image.id}
+                          src={getImageUrl(image)}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Фото пока нет</p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">Загрузка...</p>
             )}
-
-            <p><b>Name:</b> {item.name}</p>
-            <p><b>Status:</b> {item.status}</p>
-            <p><b>Method:</b> {item.method}</p>
-            <p><b>Amount:</b> {item.amount}</p>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
+          </DialogContent>
+        </Dialog>
+      </div>
+    </div>
+  )
 }
